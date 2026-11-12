@@ -252,9 +252,10 @@ function limitsTab(el, s, width) {
     list.push(account)
     byProvider.set(account.provider, list)
   }
-  // Without a Claude account from the hub, fall back to this session's own reading.
-  if (!byProvider.has('claude') && s.claudeNative?.length) {
-    byProvider.set('claude', [{ provider: 'claude', label: 'this session', windows: s.claudeNative }])
+  // A failed or empty hub account must not hide this session's native limits.
+  const claudeAccounts = byProvider.get('claude') ?? []
+  if (!claudeAccounts.some((account) => account.windows?.length) && s.claudeNative?.length) {
+    byProvider.set('claude', [...claudeAccounts, { provider: 'claude', label: 'this session', windows: s.claudeNative }])
   }
   // Label, percent (9), pace (3) and reset text share the row with the meter.
   // A narrow pane gets a shorter label and only the time left before reset.

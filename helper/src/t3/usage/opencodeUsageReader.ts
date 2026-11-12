@@ -70,20 +70,29 @@ function parseOpenCodeMessage(
 }
 
 export interface OpenCodeUsageReadResult {
-  readonly files: readonly { readonly path: string; readonly records: readonly UsageRecord[] }[];
+  readonly files: readonly { readonly path: string; readonly records: readonly UsageRecord[]; readonly cacheRows?: readonly OpenCodeCacheRow[] }[];
   readonly missing: boolean;
   readonly error: boolean;
+  readonly cacheAdvanceSafe?: boolean;
+}
+
+export interface OpenCodeCacheRow {
+  readonly record: UsageRecord;
+  /** SQL time_created, or null when the table has no such column. */
+  readonly created: number | null;
 }
 
 /** Reads current SQLite and pre-migration JSON stores without modifying either. */
 export async function readOpenCodeUsage(
   root: string,
   sinceMs: number,
+  captureCacheRows = false,
 ): Promise<OpenCodeUsageReadResult> {
-  const files: { path: string; records: UsageRecord[] }[] = [];
+  const files: { path: string; records: UsageRecord[]; cacheRows?: OpenCodeCacheRow[] }[] = [];
   const seen = new Set<string>();
   let found = false;
   let error = false;
+  let cacheAdvanceSafe = true;
   const append = (records: UsageRecord[], record: UsageRecord | null) => {
     if (record === null || record.timestampMs < sinceMs) return;
     if (record.dedupeKey !== null) {
@@ -104,7 +113,7 @@ export async function readOpenCodeUsage(
   }
   for (const name of databases) {
     found = true;
-    const file = { path: NodePath.join(root, name), records: [] as UsageRecord[] };
+    const file: { path: string; records: UsageRecord[]; cacheRows?: OpenCodeCacheRow[] } = { path: NodePath.join(root, name), records: [], ...(captureCacheRows ? { cacheRows: [] } : {}) };
     files.push(file);
     let database: NodeSqlite.DatabaseSync | undefined;
     try {
@@ -136,14 +145,16 @@ export async function readOpenCodeUsage(
         );
         let count = 0;
         for (const row of statement.iterate(...(timestamp === "NULL" ? [] : [sinceMs]))) {
-          append(
-            file.records,
-            parseOpenCodeMessage(text(row.data), {
+          const record = parseOpenCodeMessage(text(row.data), {
               id: text(row.id),
               sessionId: text(row.session_id),
               ...(typeof row.created === "number" ? { timestampMs: row.created } : {}),
-            }),
-          );
+            });
+          if (captureCacheRows && record && record.timestampMs >= sinceMs) {
+            if (timestamp !== "NULL" && (typeof row.created !== "number" || !Number.isFinite(row.created))) cacheAdvanceSafe = false;
+            else file.cacheRows!.push({ record, created: timestamp === "NULL" ? null : row.created as number });
+          }
+          append(file.records, record);
           if (++count % 256 === 0) await NodeTimersPromises.setImmediate();
         }
       }
@@ -184,5 +195,5 @@ export async function readOpenCodeUsage(
       if (object(cause).code !== "ENOENT") error = true;
     }
   }
-  return { files, missing: !found && !error, error };
+  return { files, missing: !found && !error, error, ...(captureCacheRows ? { cacheAdvanceSafe } : {}) };
 }

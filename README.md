@@ -45,8 +45,10 @@ holds.
 - **Plan limits** with the time left until each reset, its local time, and a
   pace arrow that shows whether you are using a window faster (↗) or slower
   (↘) than it elapses.
-- **Fast after the first scan**: parsed transcripts are cached, so a refresh
-  reads only the lines written since the last one.
+- **Fast after the first scan**: Claude and Codex transcripts are read
+  incrementally, and unchanged OpenCode and Antigravity databases reuse
+  cached usage. A changed OpenCode database is read again; Antigravity
+  refreshes only the databases that changed.
 - **Same pane in the terminal and the Desktop app's Code tab**: the charts are
   plain text.
 
@@ -223,7 +225,8 @@ flowchart LR
 ## Privacy
 
 - Transcripts are read locally and never leave your machine. The cache holds
-  token counts, not message content.
+  usage metadata such as token counts, model and session identifiers,
+  timestamps and file paths, but not message content.
 - The helper makes three kinds of requests: the LiteLLM price table, your
   hub's management API, and OpenCode's usage endpoint when `openCodeGo` is on.
 - The hub key lives in Claude Code's secure storage and reaches the helper

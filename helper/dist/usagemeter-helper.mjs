@@ -16,14 +16,14 @@ var __export = (target, all) => {
 
 // helper/src/main.ts
 import * as os4 from "node:os";
-import * as path7 from "node:path";
+import * as path9 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // helper/src/bench.ts
-import { mkdtemp, mkdir as mkdir3, rename as rename2, rm, writeFile as writeFile3 } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { mkdtemp, mkdir as mkdir5, rename as rename4, rm, writeFile as writeFile5 } from "node:fs/promises";
+import { randomUUID as randomUUID3 } from "node:crypto";
 import * as os3 from "node:os";
-import * as path5 from "node:path";
+import * as path7 from "node:path";
 import { performance } from "node:perf_hooks";
 
 // helper/src/limits.ts
@@ -535,8 +535,8 @@ async function loadRates(cacheDir, nowMs, force = !1) {
 }
 
 // helper/src/scan.ts
-import { mkdir as mkdir2, readFile as readFile4, rename, writeFile as writeFile2 } from "node:fs/promises";
-import * as path4 from "node:path";
+import { mkdir as mkdir4, readFile as readFile6, rename as rename3, writeFile as writeFile4 } from "node:fs/promises";
+import * as path6 from "node:path";
 
 // helper/src/t3/usage/usageTranscripts.ts
 var EMPTY_TOTALS = {
@@ -1014,6 +1014,69 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeTimersPromises from "node:timers/promises";
+
+// helper/src/antigravityCache.ts
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir as mkdir2, readFile as readFile3, rename, stat, unlink, writeFile as writeFile2 } from "node:fs/promises";
+import * as path3 from "node:path";
+async function signature(file, fallbackMs) {
+  try {
+    if ((await stat(file)).mtimeMs !== fallbackMs)
+      return null;
+    let parts = [];
+    for (let suffix of ["", "-wal", "-journal"])
+      try {
+        let s = await stat(file + suffix, { bigint: !0 });
+        parts.push([suffix, String(s.dev), String(s.ino), String(s.size), String(s.mtimeNs), String(s.ctimeNs)]);
+      } catch (error) {
+        if (suffix === "" || error.code !== "ENOENT")
+          return null;
+        parts.push([suffix, null]);
+      }
+    return JSON.stringify(parts);
+  } catch {
+    return null;
+  }
+}
+function validCandidates(value) {
+  if (!Array.isArray(value))
+    return !1;
+  return value.every((candidate) => {
+    if (!candidate || !Array.isArray(candidate.keys) || !candidate.keys.every((key) => typeof key === "string") || ![0, 1, 2].includes(candidate.timestampQuality))
+      return !1;
+    let record = candidate.record;
+    if (!record || record.provider !== "antigravity" || typeof record.model !== "string" || typeof record.sessionId !== "string" || !Number.isFinite(record.timestampMs) || record.speed !== "standard")
+      return !1;
+    if (record.dedupeKey !== null && typeof record.dedupeKey !== "string")
+      return !1;
+    if (record.reportedCostUsd !== null && !Number.isFinite(record.reportedCostUsd))
+      return !1;
+    return record.totals && ["uncachedInputTokens", "cachedInputTokens", "cacheCreationTokens", "outputTokens", "reasoningTokens"].every((key) => Number.isFinite(record.totals[key]));
+  });
+}
+async function readCachedAntigravityFile(file, fallbackMs, cacheDir, read) {
+  let before = await signature(file, fallbackMs);
+  if (before === null)
+    return read(file, fallbackMs);
+  let cacheFile = path3.join(cacheDir, `antigravity-${createHash("sha256").update(file).digest("hex")}.json`);
+  try {
+    let cache = JSON.parse(await readFile3(cacheFile, "utf8"));
+    if (cache.version === 1 && cache.fallbackMs === fallbackMs && cache.signature === before && validCandidates(cache.candidates) && await signature(file, fallbackMs) === before)
+      return cache.candidates;
+  } catch {}
+  let candidates = await read(file, fallbackMs);
+  if (await signature(file, fallbackMs) === before) {
+    let temp = cacheFile + "." + randomUUID() + ".tmp";
+    try {
+      await mkdir2(cacheDir, { recursive: !0 }), await writeFile2(temp, JSON.stringify({ version: 1, fallbackMs, signature: before, candidates }), { mode: 384 }), await rename(temp, cacheFile);
+    } catch {
+      await unlink(temp).catch(() => {});
+    }
+  }
+  return candidates;
+}
+
+// helper/src/t3/usage/antigravityUsageReader.ts
 function fields(bytes) {
   let offset = 0, result = /* @__PURE__ */ new Map, varint = () => {
     let value = 0n;
@@ -1181,7 +1244,7 @@ async function readDatabase(path, fallbackTimestamp) {
     db.close();
   }
 }
-async function readAntigravityUsage(conversationsDirectories, sinceMs) {
+async function readAntigravityUsage(conversationsDirectories, sinceMs, cacheDir) {
   let roots = typeof conversationsDirectories === "string" ? [conversationsDirectories] : conversationsDirectories, files = [], errors = [], identities = /* @__PURE__ */ new Map, groups = [], find = (index) => {
     let root = index;
     while (groups[root].parent !== root)
@@ -1239,7 +1302,7 @@ async function readAntigravityUsage(conversationsDirectories, sinceMs) {
           if (visited.has(canonical))
             continue;
           visited.add(canonical);
-          let stat2 = await NodeFSP.stat(path), candidates = await readDatabase(path, stat2.mtimeMs), fileIndex = files.length;
+          let stat = await NodeFSP.stat(path), candidates = cacheDir ? await readCachedAntigravityFile(path, stat.mtimeMs, cacheDir, readDatabase) : await readDatabase(path, stat.mtimeMs), fileIndex = files.length;
           files.push({ root, path, records: [] });
           for (let [index, candidate] of candidates.entries())
             if (append(candidate, fileIndex), index % 256 === 255)
@@ -1256,6 +1319,11 @@ async function readAntigravityUsage(conversationsDirectories, sinceMs) {
       files[group.fileIndex].records.push(group.record);
   return { files, errors };
 }
+
+// helper/src/openCodeCache.ts
+import { createHash as createHash2, randomUUID as randomUUID2 } from "node:crypto";
+import { mkdir as mkdir3, readFile as readFile5, readdir as readdir3, rename as rename2, stat as stat3, unlink as unlink2, writeFile as writeFile3 } from "node:fs/promises";
+import * as path4 from "node:path";
 
 // helper/src/t3/usage/opencodeUsageReader.ts
 import * as NodeFSP2 from "node:fs/promises";
@@ -1305,8 +1373,8 @@ function parseOpenCodeMessage(source, fallback = {}) {
     dedupeKey: id ? `opencode:${id}` : null
   };
 }
-async function readOpenCodeUsage(root, sinceMs) {
-  let files = [], seen = /* @__PURE__ */ new Set, found = !1, error = !1, append = (records, record) => {
+async function readOpenCodeUsage(root, sinceMs, captureCacheRows = !1) {
+  let files = [], seen = /* @__PURE__ */ new Set, found = !1, error = !1, cacheAdvanceSafe = !0, append = (records, record) => {
     if (record === null || record.timestampMs < sinceMs)
       return;
     if (record.dedupeKey !== null) {
@@ -1324,7 +1392,7 @@ async function readOpenCodeUsage(root, sinceMs) {
   }
   for (let name of databases) {
     found = !0;
-    let file = { path: NodePath2.join(root, name), records: [] };
+    let file = { path: NodePath2.join(root, name), records: [], ...captureCacheRows ? { cacheRows: [] } : {} };
     files.push(file);
     let database;
     try {
@@ -1339,13 +1407,20 @@ async function readOpenCodeUsage(root, sinceMs) {
         if (timestamp !== "NULL")
           predicates.push("time_created >= ?");
         let where = predicates.length > 0 ? ` WHERE ${predicates.join(" AND ")}` : "", statement = database.prepare(`SELECT id, session_id, data, ${timestamp} AS created FROM ${table}${where}`), count = 0;
-        for (let row of statement.iterate(...timestamp === "NULL" ? [] : [sinceMs]))
-          if (append(file.records, parseOpenCodeMessage(text(row.data), {
+        for (let row of statement.iterate(...timestamp === "NULL" ? [] : [sinceMs])) {
+          let record = parseOpenCodeMessage(text(row.data), {
             id: text(row.id),
             sessionId: text(row.session_id),
             ...typeof row.created === "number" ? { timestampMs: row.created } : {}
-          })), ++count % 256 === 0)
+          });
+          if (captureCacheRows && record && record.timestampMs >= sinceMs)
+            if (timestamp !== "NULL" && (typeof row.created !== "number" || !Number.isFinite(row.created)))
+              cacheAdvanceSafe = !1;
+            else
+              file.cacheRows.push({ record, created: timestamp === "NULL" ? null : row.created });
+          if (append(file.records, record), ++count % 256 === 0)
             await NodeTimersPromises2.setImmediate();
+        }
       }
     } catch {
       error = !0;
@@ -1381,7 +1456,99 @@ async function readOpenCodeUsage(root, sinceMs) {
         error = !0;
     }
   }
-  return { files, missing: !found && !error, error };
+  return { files, missing: !found && !error, error, ...captureCacheRows ? { cacheAdvanceSafe } : {} };
+}
+
+// helper/src/openCodeCache.ts
+async function signature2(root) {
+  try {
+    try {
+      return await stat3(path4.join(root, "storage", "message")), null;
+    } catch (error) {
+      if (error.code !== "ENOENT")
+        return null;
+    }
+    let names = (await readdir3(root)).filter((name) => /^opencode(?:-[a-zA-Z0-9_-]+)?\.db$/.test(name)).sort();
+    if (!names.length)
+      return null;
+    let parts = [];
+    for (let name of names)
+      for (let suffix of ["", "-wal", "-journal"])
+        try {
+          let s = await stat3(path4.join(root, name + suffix), { bigint: !0 });
+          parts.push([name + suffix, String(s.dev), String(s.ino), String(s.size), String(s.mtimeNs), String(s.ctimeNs)]);
+        } catch (error) {
+          if (suffix === "" || error.code !== "ENOENT")
+            return null;
+          parts.push([name + suffix, null]);
+        }
+    return JSON.stringify(parts);
+  } catch {
+    return null;
+  }
+}
+function validResult(value, root) {
+  if (!value || typeof value !== "object")
+    return !1;
+  let result = value;
+  if (result.error !== !1 || result.missing !== !1 || typeof result.cacheAdvanceSafe !== "boolean" || !Array.isArray(result.files))
+    return !1;
+  let validRecord = (record) => {
+    if (!record || record.provider !== "opencode" || typeof record.model !== "string" || typeof record.sessionId !== "string" || !Number.isFinite(record.timestampMs) || record.speed !== "standard")
+      return !1;
+    if (record.dedupeKey !== null && typeof record.dedupeKey !== "string")
+      return !1;
+    if (record.reportedCostUsd !== null && !Number.isFinite(record.reportedCostUsd))
+      return !1;
+    return record.totals && ["uncachedInputTokens", "cachedInputTokens", "cacheCreationTokens", "outputTokens", "reasoningTokens"].every((key) => Number.isFinite(record.totals[key]));
+  };
+  return result.files.every((file) => {
+    if (!file || typeof file.path !== "string" || path4.dirname(file.path) !== root || !Array.isArray(file.records) || !Array.isArray(file.cacheRows))
+      return !1;
+    return file.records.every(validRecord) && file.cacheRows.every((row) => row && (row.created === null || Number.isFinite(row.created)) && validRecord(row.record));
+  });
+}
+function advance(result, sinceMs) {
+  let seen = /* @__PURE__ */ new Set;
+  return { files: result.files.map((file) => {
+    let records = [];
+    for (let { record, created } of file.cacheRows) {
+      if (created !== null && created < sinceMs || record.timestampMs < sinceMs)
+        continue;
+      if (record.dedupeKey !== null) {
+        if (seen.has(record.dedupeKey))
+          continue;
+        seen.add(record.dedupeKey);
+      }
+      records.push(record);
+    }
+    return { path: file.path, records };
+  }), missing: !1, error: !1 };
+}
+async function readOpenCodeCached(root, sinceMs, cacheDir) {
+  let before = await signature2(root);
+  if (before === null)
+    return readOpenCodeUsage(root, sinceMs);
+  let file = path4.join(cacheDir, `opencode-${createHash2("sha256").update(root).digest("hex")}.json`);
+  try {
+    let cache = JSON.parse(await readFile5(file, "utf8"));
+    if (cache.version === 2 && Number.isFinite(cache.sinceMs) && cache.sinceMs <= sinceMs && cache.signature === before && validResult(cache.result, root) && await signature2(root) === before) {
+      if (cache.sinceMs === sinceMs)
+        return cache.result;
+      if (cache.result.cacheAdvanceSafe)
+        return advance(cache.result, sinceMs);
+    }
+  } catch {}
+  let result = await readOpenCodeUsage(root, sinceMs, !0);
+  if (!result.error && !result.missing && await signature2(root) === before) {
+    let temp = file + "." + randomUUID2() + ".tmp";
+    try {
+      await mkdir3(cacheDir, { recursive: !0 }), await writeFile3(temp, JSON.stringify({ version: 2, sinceMs, signature: before, result }), { mode: 384 }), await rename2(temp, file);
+    } catch {
+      await unlink2(temp).catch(() => {});
+    }
+  }
+  return result;
 }
 
 // helper/src/t3/usage/usageTranscriptReader.ts
@@ -2844,40 +3011,40 @@ function dedupeWithinFile(records, seen = /* @__PURE__ */ new Set) {
 // helper/src/sources.ts
 import { existsSync as existsSync2, realpathSync } from "node:fs";
 import * as os2 from "node:os";
-import * as path3 from "node:path";
+import * as path5 from "node:path";
 var historyHome = (env) => env.USAGEMETER_HOME?.trim() || env.HOME?.trim() || os2.homedir(), canonical = (dir) => {
   try {
     return realpathSync(dir);
   } catch {
-    return path3.resolve(dir);
+    return path5.resolve(dir);
   }
-}, expandHome = (value, home) => value === "~" ? home : value.startsWith("~/") ? path3.join(home, value.slice(2)) : value, listFromEnv = (value) => (value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+}, expandHome = (value, home) => value === "~" ? home : value.startsWith("~/") ? path5.join(home, value.slice(2)) : value, listFromEnv = (value) => (value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
 function transcriptSources(env = process.env) {
-  let home = historyHome(env), claudeHomes = [env.CLAUDE_CONFIG_DIR?.trim() || path3.join(home, ".claude")], codexHomes = [path3.join(home, ".codex"), ...listFromEnv(env.CODEX_HOME)], seen = /* @__PURE__ */ new Set, sources = [], add = (provider, dir) => {
+  let home = historyHome(env), claudeHomes = [env.CLAUDE_CONFIG_DIR?.trim() || path5.join(home, ".claude")], codexHomes = [path5.join(home, ".codex"), ...listFromEnv(env.CODEX_HOME)], seen = /* @__PURE__ */ new Set, sources = [], add = (provider, dir) => {
     let resolved = canonical(expandHome(dir, home)), key = provider + "\x00" + resolved;
     if (seen.has(key))
       return;
     seen.add(key), sources.push({ provider, dir: resolved });
   };
   for (let claudeHome of claudeHomes)
-    add("claude", path3.join(expandHome(claudeHome, home), "projects"));
+    add("claude", path5.join(expandHome(claudeHome, home), "projects"));
   for (let codexHome of codexHomes)
-    add("codex", path3.join(expandHome(codexHome, home), "sessions"));
+    add("codex", path5.join(expandHome(codexHome, home), "sessions"));
   return sources;
 }
 function openCodeRoots(env = process.env) {
   let home = historyHome(env), dataHome = env.XDG_DATA_HOME?.trim(), defaults = [
-    path3.join(dataHome && path3.isAbsolute(dataHome) ? dataHome : path3.join(home, ".local", "share"), "opencode")
+    path5.join(dataHome && path5.isAbsolute(dataHome) ? dataHome : path5.join(home, ".local", "share"), "opencode")
   ], roots = listFromEnv(env.OPENCODE_DATA_DIR);
   return [...new Set((roots.length ? roots : defaults).map((root) => canonical(expandHome(root, home))))];
 }
 function antigravityDirs(env = process.env) {
   let home = historyHome(env), configured = listFromEnv(env.ANTIGRAVITY_DATA_DIR), roots = configured.length ? configured : [
-    ...["antigravity", "antigravity-cli", "antigravity-ide", "antigravity-backup"].map((name) => path3.join(home, ".gemini", name)),
-    path3.join(home, ".config", "antigravity")
+    ...["antigravity", "antigravity-cli", "antigravity-ide", "antigravity-backup"].map((name) => path5.join(home, ".gemini", name)),
+    path5.join(home, ".config", "antigravity")
   ], dirs = /* @__PURE__ */ new Set;
   for (let root of roots) {
-    let resolved = canonical(expandHome(root, home)), nested = path3.join(resolved, "conversations");
+    let resolved = canonical(expandHome(root, home)), nested = path5.join(resolved, "conversations");
     dirs.add(canonical(existsSync2(nested) ? nested : resolved));
   }
   return [...dirs];
@@ -2994,7 +3161,7 @@ function summarize(window) {
 }
 async function loadCache(file) {
   try {
-    return decodeScanCache(JSON.parse(await readFile4(file, "utf8")));
+    return decodeScanCache(JSON.parse(await readFile6(file, "utf8")));
   } catch {
     return /* @__PURE__ */ new Map;
   }
@@ -3009,8 +3176,8 @@ async function mapLimit(items, limit, task) {
   return await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker)), results;
 }
 var isWithin = (file, dir) => {
-  let relative2 = path4.relative(dir, file);
-  return relative2 !== "" && !relative2.startsWith("..") && !path4.isAbsolute(relative2);
+  let relative2 = path6.relative(dir, file);
+  return relative2 !== "" && !relative2.startsWith("..") && !path6.isAbsolute(relative2);
 };
 function sharedCodexSessions(files) {
   let firstFile = /* @__PURE__ */ new Map, shared = /* @__PURE__ */ new Set;
@@ -3029,7 +3196,7 @@ function sharedCodexSessions(files) {
   }), shared;
 }
 async function scan(options) {
-  let { nowMs, timeZone, rates, cacheDir } = options, env = options.env ?? process.env, windows = makeWindows(nowMs, timeZone, rates), windowStartMs = Date.parse(windows.at(-1).sinceDay + "T00:00:00Z") - MTIME_SLACK_MS, retentionCutoffMs = nowMs - RETENTION_DAYS * DAY_MS, cacheFile = path4.join(cacheDir, CACHE_FILE), cache = await loadCache(cacheFile), cacheDirty = !1, sources = [], add = (provider, dir, record) => {
+  let { nowMs, timeZone, rates, cacheDir } = options, env = options.env ?? process.env, windows = makeWindows(nowMs, timeZone, rates), windowStartMs = Date.parse(windows.at(-1).sinceDay + "T00:00:00Z") - MTIME_SLACK_MS, retentionCutoffMs = nowMs - RETENTION_DAYS * DAY_MS, cacheFile = path6.join(cacheDir, CACHE_FILE), cache = await loadCache(cacheFile), cacheDirty = !1, sources = [], add = (provider, dir, record) => {
     for (let window of windows) {
       if (window.sinceMs !== void 0 && record.timestampMs < window.sinceMs)
         continue;
@@ -3079,7 +3246,7 @@ async function scan(options) {
     sources.push({ provider, dir, status: "ok", files: files.length });
   }
   for (let dir of openCodeRoots(env)) {
-    let result = await readOpenCodeUsage(dir, windowStartMs);
+    let result = await readOpenCodeCached(dir, windowStartMs, cacheDir);
     for (let file of result.files)
       for (let record of file.records)
         add("opencode", dir, record);
@@ -3090,12 +3257,12 @@ async function scan(options) {
       files: result.files.length
     });
   }
-  let agDirs = antigravityDirs(env), antigravity = await readAntigravityUsage(agDirs, windowStartMs);
+  let agDirs = antigravityDirs(env), antigravity = await readAntigravityUsage(agDirs, windowStartMs, cacheDir);
   for (let file of antigravity.files)
     for (let record of file.records)
       add("antigravity", file.root, record);
   for (let dir of agDirs) {
-    let files = antigravity.files.filter((file) => file.root === dir).length, failed = antigravity.errors.some((error) => error === dir || error.startsWith(dir + path4.sep));
+    let files = antigravity.files.filter((file) => file.root === dir).length, failed = antigravity.errors.some((error) => error === dir || error.startsWith(dir + path6.sep));
     if (files > 0 || failed)
       sources.push({ provider: "antigravity", dir, status: failed ? "partial" : "ok", files });
   }
@@ -3103,9 +3270,9 @@ async function scan(options) {
     cacheDirty = !0;
   if (cacheDirty)
     try {
-      await mkdir2(cacheDir, { recursive: !0 });
+      await mkdir4(cacheDir, { recursive: !0 });
       let temp = cacheFile + ".tmp";
-      await writeFile2(temp, makeScanCacheWriter()(cache, {})), await rename(temp, cacheFile);
+      await writeFile4(temp, makeScanCacheWriter()(cache, {})), await rename3(temp, cacheFile);
     } catch {}
   let ranges = Object.fromEntries(windows.map((window) => [window.id, summarize(window)]));
   return { sources, ranges };
@@ -3123,9 +3290,9 @@ async function runBench(options, dependencies = {}) {
   let hubUrl = options.env.USAGEMETER_HUB_URL?.trim(), hubKey = options.env.USAGEMETER_HUB_KEY?.trim();
   if (!hubUrl || !hubKey)
     throw Error("The bench requires a configured hub URL and management key.");
-  let loadRatesForBench = dependencies.loadRates ?? loadRates, scanForBench = dependencies.scan ?? scan, readLimitsForBench = dependencies.readLimits ?? readLimits, monotonicNow = dependencies.monotonicNow ?? (() => performance.now()), wallNow = dependencies.wallNow ?? (() => /* @__PURE__ */ new Date), sleep = dependencies.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))), tempRoot = await mkdtemp(path5.join(options.tempDir ?? os3.tmpdir(), "usagemeter-bench-"));
+  let loadRatesForBench = dependencies.loadRates ?? loadRates, scanForBench = dependencies.scan ?? scan, readLimitsForBench = dependencies.readLimits ?? readLimits, monotonicNow = dependencies.monotonicNow ?? (() => performance.now()), wallNow = dependencies.wallNow ?? (() => /* @__PURE__ */ new Date), sleep = dependencies.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))), tempRoot = await mkdtemp(path7.join(options.tempDir ?? os3.tmpdir(), "usagemeter-bench-"));
   try {
-    let ratesCacheDir = path5.join(tempRoot, "rates"), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", cachedCacheDir = path5.join(tempRoot, "cached-scan"), coldCacheDir = path5.join(tempRoot, "cold-scan"), scanOnce = async (cacheDir) => {
+    let ratesCacheDir = path7.join(tempRoot, "rates"), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", cachedCacheDir = path7.join(tempRoot, "cached-scan"), coldCacheDir = path7.join(tempRoot, "cold-scan"), scanOnce = async (cacheDir) => {
       let nowMs = wallNow().getTime(), rates = await loadRatesForBench(ratesCacheDir, nowMs);
       return scanForBench({ nowMs, timeZone, rates: rates.table, cacheDir, env: options.env });
     };
@@ -3172,8 +3339,8 @@ async function runBench(options, dependencies = {}) {
       phases: { cachedScan, coldScan, limits },
       limitsAccounts: { warmup: warmupAccounts, rounds: limitsRounds },
       ...limitsAccountsWarning ? { limitsAccountsWarning } : {}
-    }, fileName = `bench-${report.generatedAt.replace(/[:.]/g, "-")}-${randomUUID()}.json`;
-    return await mkdir3(options.reportDir, { recursive: !0 }), await writeReport(path5.join(options.reportDir, fileName), report), { report, reportDir: options.reportDir, fileName };
+    }, fileName = `bench-${report.generatedAt.replace(/[:.]/g, "-")}-${randomUUID3()}.json`;
+    return await mkdir5(options.reportDir, { recursive: !0 }), await writeReport(path7.join(options.reportDir, fileName), report), { report, reportDir: options.reportDir, fileName };
   } finally {
     await rm(tempRoot, { recursive: !0, force: !0 });
   }
@@ -3190,8 +3357,8 @@ async function measure(count, run, now, sleep, intervalMs = 0) {
 async function writeReport(file, report) {
   let temporary = `${file}.tmp`;
   try {
-    await writeFile3(temporary, JSON.stringify(report, null, 2) + `
-`, { flag: "wx" }), await rename2(temporary, file);
+    await writeFile5(temporary, JSON.stringify(report, null, 2) + `
+`, { flag: "wx" }), await rename4(temporary, file);
   } catch (error) {
     throw await rm(temporary, { force: !0 }), error;
   }
@@ -3232,10 +3399,10 @@ function withoutHubKey(message, hubKey) {
 
 // helper/src/version.ts
 import { execFileSync } from "node:child_process";
-import { readFile as readFile5 } from "node:fs/promises";
-import * as path6 from "node:path";
+import { readFile as readFile7 } from "node:fs/promises";
+import * as path8 from "node:path";
 async function readVersionMetadata(pluginRoot) {
-  let manifestText = await readFile5(path6.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"), manifest = JSON.parse(manifestText);
+  let manifestText = await readFile7(path8.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"), manifest = JSON.parse(manifestText);
   if (typeof manifest.version !== "string" || manifest.version.length === 0)
     throw Error("The loaded plugin manifest has no version.");
   try {
@@ -3252,7 +3419,7 @@ function cacheDir(env) {
   if (env.USAGEMETER_CACHE_DIR?.trim())
     return env.USAGEMETER_CACHE_DIR.trim();
   let xdg = env.XDG_CACHE_HOME?.trim();
-  return path7.join(xdg && path7.isAbsolute(xdg) ? xdg : path7.join(os4.homedir(), ".cache"), "usagemeter");
+  return path9.join(xdg && path9.isAbsolute(xdg) ? xdg : path9.join(os4.homedir(), ".cache"), "usagemeter");
 }
 function flag(args, name) {
   let index = args.indexOf(name);
@@ -3312,7 +3479,7 @@ async function main(argv) {
   return write({ version: OUTPUT_VERSION, error: `Unknown command '${command ?? ""}'. Use 'scan', 'limits', 'bench' or 'version'.` }), 2;
 }
 async function loadedVersion() {
-  let pluginRoot = path7.resolve(path7.dirname(fileURLToPath(import.meta.url)), "../..");
+  let pluginRoot = path9.resolve(path9.dirname(fileURLToPath(import.meta.url)), "../..");
   return readVersionMetadata(pluginRoot);
 }
 function write(document) {

@@ -8,7 +8,7 @@ import * as path from "node:path";
 import type { UsageBucket, UsageProviderKind } from "./t3/contracts.ts";
 import { UsageAggregator } from "./t3/usage/usageAggregation.ts";
 import { readAntigravityUsage } from "./t3/usage/antigravityUsageReader.ts";
-import { readOpenCodeUsage } from "./t3/usage/opencodeUsageReader.ts";
+import { readOpenCodeCached } from "./openCodeCache.ts";
 import type { RateTable } from "./t3/usage/usagePricing.ts";
 import {
   decodeScanCache,
@@ -396,7 +396,7 @@ export async function scan(options: ScanOptions): Promise<ScanOutput> {
   }
 
   for (const dir of openCodeRoots(env)) {
-    const result = await readOpenCodeUsage(dir, windowStartMs);
+    const result = await readOpenCodeCached(dir, windowStartMs, cacheDir);
     for (const file of result.files) for (const record of file.records) add("opencode", dir, record);
     sources.push({
       provider: "opencode",
@@ -407,7 +407,7 @@ export async function scan(options: ScanOptions): Promise<ScanOutput> {
   }
 
   const agDirs = antigravityDirs(env);
-  const antigravity = await readAntigravityUsage(agDirs, windowStartMs);
+  const antigravity = await readAntigravityUsage(agDirs, windowStartMs, cacheDir);
   for (const file of antigravity.files) for (const record of file.records) add("antigravity", file.root, record);
   for (const dir of agDirs) {
     const files = antigravity.files.filter((file) => file.root === dir).length;

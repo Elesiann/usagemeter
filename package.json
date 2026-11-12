@@ -15,7 +15,7 @@
   "scripts": {
     "build": "bun build helper/src/main.ts --target node --format esm --minify-syntax --banner '// usagemeter-helper (MIT). Bundles T3 Code (MIT), stream-json and stream-chain (BSD-3-Clause): see THIRD_PARTY_NOTICES.md.' --outfile helper/dist/usagemeter-helper.mjs",
     "typecheck": "tsc -p helper/tsconfig.json",
-    "test:helper": "node --no-warnings --test helper/test/*.spec.ts",
+    "test:helper": "node --no-warnings --test helper/test/*.spec.ts helper/test/*.spec.js",
     "test": "npm run -s test:helper"
   },
   "devDependencies": {

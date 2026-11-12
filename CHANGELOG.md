@@ -21,6 +21,11 @@ All notable changes to usagemeter are listed here. The format follows
 
 ### Fixed
 
+- Avoid rereading unchanged OpenCode and Antigravity databases on every scan.
+  OpenCode's cached rows preserve deduplication as the 90-day window moves;
+  Antigravity caches each database before reconciling aliases across files.
+- Show Claude's native session limits when hub accounts have no usable windows,
+  while keeping hub errors visible.
 - `/usagemeter bench` keeps measuring when some hub accounts error or come
   back empty: the limits phase now fails only when the hub does not answer or
   when no account returns windows. Every limits round records only the

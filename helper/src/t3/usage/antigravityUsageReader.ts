@@ -6,6 +6,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeTimersPromises from "node:timers/promises";
 
 import type { UsageRecord } from "./usageTranscripts.ts";
+import { readCachedAntigravityFile } from "../../antigravityCache.ts";
 
 type FieldValue = number | bigint | Uint8Array;
 type Fields = Map<number, FieldValue[]>;
@@ -152,7 +153,7 @@ function blob(value: unknown): Uint8Array {
   return value;
 }
 
-interface UsageCandidate {
+export interface UsageCandidate {
   record: UsageRecord;
   keys: readonly string[];
   timestampQuality: number;
@@ -261,6 +262,7 @@ async function readDatabase(path: string, fallbackTimestamp: number): Promise<Us
 export async function readAntigravityUsage(
   conversationsDirectories: string | readonly string[],
   sinceMs: number,
+  cacheDir?: string,
 ) {
   const roots =
     typeof conversationsDirectories === "string"
@@ -351,7 +353,9 @@ export async function readAntigravityUsage(
           if (visited.has(canonical)) continue;
           visited.add(canonical);
           const stat = await NodeFSP.stat(path);
-          const candidates = await readDatabase(path, stat.mtimeMs);
+          const candidates = cacheDir
+            ? await readCachedAntigravityFile(path, stat.mtimeMs, cacheDir, readDatabase)
+            : await readDatabase(path, stat.mtimeMs);
           const fileIndex = files.length;
           files.push({ root, path, records: [] });
           for (const [index, candidate] of candidates.entries()) {
